@@ -16,7 +16,7 @@ build/
 .eggs/
 .venv/
 venv/
-env/
+# env/
 *.log
 local_settings.py
 db.sqlite3
