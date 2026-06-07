@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { useToast } from '../context/ToastContext'
 import { useAuth } from '../context/AuthContext'
 import Modal from '../components/Modal'
-import { students as studentsApi, faculty as facultyApi, courses as coursesApi, org, iaComponents, enrolments as enrolmentsApi, users as usersApi } from '../api'
+import { students as studentsApi, faculty as facultyApi, courses as coursesApi, org, iaComponents, enrolments as enrolmentsApi, users as usersApi, unlockLogs as unlockLogsApi, registrationRequests as regRequestsApi, facultyTokens as tokensApi } from '../api'
 
 function useList(fetcher) {
   const [data, setData]       = useState([])
@@ -121,10 +121,14 @@ export default function AdminPanel() {
   if (user?.role !== 'admin') return <div className="alert alert-error">Admin access only.</div>
 
   const TABS = [
-    ['students', '◉ Students'],
-    ['faculty',  '◈ Faculty'],
-    ['courses',  '▣ Courses'],
-    ['orgs',     '⊞ Organisations'],
+    ['students',      '◉ Students'],
+    ['faculty',       '◈ Faculty'],
+    ['courses',       '▣ Courses'],
+    ['orgs',          '⊞ Organisations'],
+    ['unlogs',        'Unlock Logs'],
+    ['registrations', '⏳ Registrations'],
+    ['tokens',        '⌨ Faculty Tokens'],
+    ...(user?.is_super_admin ? [['admins', 'Admins']] : []),
   ]
 
   return (
@@ -143,10 +147,14 @@ export default function AdminPanel() {
           }}>{label}</button>
         ))}
       </div>
-      {tab === 'students' && <StudentsPanel toast={toast} />}
-      {tab === 'faculty'  && <FacultyPanel  toast={toast} />}
-      {tab === 'courses'  && <CoursesPanel  toast={toast} />}
-      {tab === 'orgs'     && <OrgsPanel     toast={toast} />}
+      {tab === 'students'      && <StudentsPanel       toast={toast} />}
+      {tab === 'faculty'       && <FacultyPanel        toast={toast} />}
+      {tab === 'courses'       && <CoursesPanel        toast={toast} />}
+      {tab === 'orgs'          && <OrgsPanel           toast={toast} />}
+      {tab === 'unlogs'        && <UnlockLogsPanel     toast={toast} />}
+      {tab === 'registrations' && <RegistrationsPanel  toast={toast} />}
+      {tab === 'tokens'        && <FacultyTokensPanel  toast={toast} />}
+      {tab === 'admins' && user?.is_super_admin && <AdminsPanel toast={toast} currentUser={user} />}
     </>
   )
 }
@@ -413,10 +421,12 @@ function FacultyPanel({ toast }) {
                       <td>
                         <div style={{ display:'flex', gap:8 }}>
                           <button className="btn btn-ghost btn-sm" onClick={() => setEditFaculty(f)}>✎ Edit</button>
-                          <button className="btn btn-ghost btn-sm" style={{ color: 'var(--amber)' }} onClick={() => setResetPwFaculty(f)} title="Reset this faculty member's password">🔑 Reset PW</button>
-                          <button className="btn btn-danger btn-sm" disabled={deleting === f.faculty_id} onClick={() => handleDelete(f.faculty_id, f.name)}>{deleting === f.faculty_id ? '…' : 'Delete'}</button>
+                          <button className="btn btn-ghost btn-sm" style={{ color: 'var(--amber)' }} onClick={() => setResetPwFaculty(f)} title="Reset this faculty member's password">Reset PW</button>
+                          <button className="btn btn-danger btn-sm" disabled={deleting === f.faculty_id}
+                            onClick={() => handleDelete(f.faculty_id, f.name)}>{deleting === f.faculty_id ? '…' : 'Delete'}</button>
                         </div>
                       </td>
+
                     </tr>
                   ))}
                 </tbody>
@@ -1115,6 +1125,470 @@ function OrgsPanel({ toast }) {
         </div>
         {addProg&&<form onSubmit={createProg} style={{ display:'flex',gap:10,marginBottom:16,alignItems:'flex-end',flexWrap:'wrap' }}><FormField label="Name" value={progForm.name} onChange={e=>setProgForm({...progForm,name:e.target.value})} required style={{flex:1,minWidth:150}} /><FormField label="Short Name" value={progForm.short_name} onChange={e=>setProgForm({...progForm,short_name:e.target.value})} required style={{width:100}} /><div className="form-group" style={{marginBottom:0,width:180}}><label className="form-label">School *</label><select className="form-select" value={progForm.school} onChange={e=>setProgForm({...progForm,school:e.target.value})} required><option value="">Select…</option>{schools.map(s=><option key={s.id} value={s.id}>{s.short_name||s.name}</option>)}</select></div><FormField label="Duration (yrs)" value={progForm.duration_yrs} onChange={e=>setProgForm({...progForm,duration_yrs:e.target.value})} type="number" min="1" required style={{width:100}} /><button type="submit" className="btn btn-primary btn-sm" disabled={saving}>{saving?'…':'Save'}</button></form>}
         {lp?<div className="loading"><div className="spinner" /></div>:<div className="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Short</th><th>School</th><th>Years</th><th></th></tr></thead><tbody>{programs.map(p=><tr key={p.id}><td>{p.id}</td><td>{p.name}</td><td>{p.short_name}</td><td>{p.school_name}</td><td>{p.duration_yrs}</td><td><button className="btn btn-danger btn-sm" onClick={()=>deleteProg(p.id,p.name)}>Delete</button></td></tr>)}</tbody></table></div>}
+      </div>
+    </div>
+  )
+}
+
+// ══ UNLOCK LOGS ════════════════════════════════════════════════
+function UnlockLogsPanel({ toast }) {
+  const { data: list, loading, reload } = useList(() => unlockLogsApi.list({ page_size: 100 }))
+  return (
+    <div>
+      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        {loading
+          ? <div className="loading" style={{ padding: 40 }}><div className="spinner" /></div>
+          : list.length === 0
+            ? <div className="empty-state"><div className="icon">🔓</div><p>No unlock events recorded.</p></div>
+            : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Course</th><th>Unlocked By</th><th>Reason</th><th>Unlocked At</th></tr></thead>
+                  <tbody>
+                    {list.map(l => (
+                      <tr key={l.id}>
+                        <td><span className="text-mono" style={{ color: 'var(--accent)' }}>{l.course}</span></td>
+                        <td>{l.unlocked_by_name ?? l.unlocked_by}</td>
+                        <td style={{ maxWidth: 300, fontSize: 13, color: 'var(--text2)' }}>{l.reason}</td>
+                        <td style={{ fontSize: 12, color: 'var(--text3)' }}>
+                          {l.unlocked_at ? new Date(l.unlocked_at).toLocaleString('en-IN') : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+      </div>
+    </div>
+  )
+}
+
+// ══ ADMINS (super-admin only) ══════════════════════════════════
+function AdminsPanel({ toast, currentUser }) {
+  const { data: list, loading, reload } = useList(() => usersApi.listAdmins())
+  const [addModal, setAddModal]   = useState(false)
+  const [editAdmin, setEditAdmin] = useState(null)
+
+  async function handleDeactivate(id, name) {
+    if (!window.confirm(`Deactivate admin "${name}"? They will no longer be able to log in.`)) return
+    try { await usersApi.deactivateAdmin(id); toast.success('Admin deactivated.'); reload() }
+    catch (e) { toast.error(e.response?.data?.detail || 'Failed.') }
+  }
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 20 }}>
+        <button className="btn btn-primary" onClick={() => setAddModal(true)}>+ Add Admin</button>
+      </div>
+      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        {loading ? <div className="loading" style={{ padding: 40 }}><div className="spinner" /></div>
+          : list.length === 0 ? <div className="empty-state"><div className="icon">👤</div><p>No admins found.</p></div>
+          : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>JLU ID</th><th>Name</th><th>Email</th><th>Designation</th><th>Super Admin</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  {list.map(a => (
+                    <tr key={a.id}>
+                      <td><span className="text-mono" style={{ color: 'var(--accent)' }}>{a.jlu_id}</span></td>
+                      <td>{a.first_name} {a.last_name}</td>
+                      <td style={{ fontSize: 12 }}>{a.email}</td>
+                      <td style={{ fontSize: 12 }}>{a.designation || '—'}</td>
+                      <td>{a.is_super_admin ? <span className="badge badge-amber" style={{ fontSize: 10 }}>Yes</span> : '—'}</td>
+                      <td>{a.is_active ? <span className="badge badge-green" style={{ fontSize: 11 }}>Active</span> : <span className="badge badge-gray" style={{ fontSize: 11 }}>Inactive</span>}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button className="btn btn-ghost btn-sm" onClick={() => setEditAdmin(a)}>✎ Edit</button>
+                          {a.id !== currentUser?.id && a.is_active && (
+                            <button className="btn btn-danger btn-sm" onClick={() => handleDeactivate(a.id, `${a.first_name} ${a.last_name}`)}>Deactivate</button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+      </div>
+      {addModal  && <AddAdminModal  onClose={() => setAddModal(false)} onSaved={() => { setAddModal(false); reload() }} toast={toast} />}
+      {editAdmin && <EditAdminModal admin={editAdmin} onClose={() => setEditAdmin(null)} onSaved={() => { setEditAdmin(null); reload() }} toast={toast} />}
+    </div>
+  )
+}
+
+function AddAdminModal({ onClose, onSaved, toast }) {
+  const [form, setForm] = useState({ jlu_id: '', email: '', password: '', first_name: '', last_name: '', designation: '' })
+  const [saving, setSaving] = useState(false)
+  const f = k => e => setForm(p => ({ ...p, [k]: e.target.value }))
+
+  async function submit(e) {
+    e.preventDefault(); setSaving(true)
+    try {
+      await usersApi.createAdmin(form)
+      toast.success(`✓ Admin ${form.first_name} ${form.last_name} created.`); onSaved()
+    } catch (err) {
+      const d = err.response?.data
+      toast.error(d?.errors ? Object.entries(d.errors).map(([k,v]) => `${k}: ${v}`).join(' · ') : d?.detail || d?.message || 'Failed.')
+    } finally { setSaving(false) }
+  }
+
+  return (
+    <Modal title="Add New Admin" onClose={onClose} width={500}>
+      <form onSubmit={submit}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <FormField label="JLU ID"     value={form.jlu_id}     onChange={f('jlu_id')}     placeholder="e.g. ADM002" required />
+          <FormField label="Email"      value={form.email}      onChange={f('email')}       type="email" required />
+          <FormField label="First Name" value={form.first_name} onChange={f('first_name')} required />
+          <FormField label="Last Name"  value={form.last_name}  onChange={f('last_name')}  required />
+          <FormField label="Password"   value={form.password}   onChange={f('password')}   type="password" required />
+          <FormField label="Designation (optional)" value={form.designation} onChange={f('designation')} placeholder="e.g. Controller of Examinations" />
+        </div>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 8 }}>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? <><span className="spinner" style={{ width: 14, height: 14 }} /> Creating…</> : 'Create Admin'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function EditAdminModal({ admin, onClose, onSaved, toast }) {
+  const [form, setForm] = useState({ first_name: admin.first_name, last_name: admin.last_name, email: admin.email, designation: admin.designation || '' })
+  const [saving, setSaving] = useState(false)
+  const f = k => e => setForm(p => ({ ...p, [k]: e.target.value }))
+
+  async function submit(e) {
+    e.preventDefault(); setSaving(true)
+    try {
+      await usersApi.updateAdmin(admin.id, form)
+      toast.success('Admin updated.'); onSaved()
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed.')
+    } finally { setSaving(false) }
+  }
+
+  return (
+    <Modal title={`Edit Admin — ${admin.jlu_id}`} onClose={onClose} width={480}>
+      <form onSubmit={submit}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <FormField label="First Name"  value={form.first_name}  onChange={f('first_name')}  required />
+          <FormField label="Last Name"   value={form.last_name}   onChange={f('last_name')}   required />
+          <FormField label="Email"       value={form.email}       onChange={f('email')}        type="email" required />
+          <FormField label="Designation" value={form.designation} onChange={f('designation')} placeholder="e.g. Dean of Academics" />
+        </div>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 8 }}>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? <><span className="spinner" style={{ width: 14, height: 14 }} /> Saving…</> : 'Save Changes'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+// ══ REGISTRATIONS ═════════════════════════════════════════════
+function RegistrationsPanel({ toast }) {
+  const [list, setList]         = useState([])
+  const [loading, setLoading]   = useState(true)
+  const [statusFilter, setStatusFilter] = useState('pending')
+  const [approveModal, setApproveModal] = useState(null)
+  const [rejectModal, setRejectModal]   = useState(null)
+  const [actioning, setActioning] = useState(null)
+
+  function load(status) {
+    const s = status ?? statusFilter
+    setLoading(true)
+    regRequestsApi.list({ status: s, page_size: 100 })
+      .then(r => setList(r.data.results ?? r.data))
+      .catch(() => toast.error('Failed to load registrations.'))
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => { load(statusFilter) }, [statusFilter])
+
+  function statusBadge(s) {
+    const cls = { pending: 'badge-pending', approved: 'badge-approved', rejected: 'badge-rejected' }[s] || 'badge-gray'
+    return <span className={`badge ${cls}`} style={{ fontSize: 11 }}>{s}</span>
+  }
+
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 10, marginBottom: 20, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {['pending', 'approved', 'rejected'].map(s => (
+            <button key={s} className={`btn btn-sm ${statusFilter === s ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => setStatusFilter(s)} style={{ textTransform: 'capitalize' }}>{s}</button>
+          ))}
+        </div>
+        <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }} onClick={() => load()}>↺ Refresh</button>
+      </div>
+
+      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        {loading
+          ? <div className="loading" style={{ padding: 40 }}><div className="spinner" /></div>
+          : list.length === 0
+            ? <div className="empty-state"><div className="icon">⏳</div><p>No {statusFilter} registration requests.</p></div>
+            : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr>
+                    <th>Name</th><th>Email</th><th>Role</th><th>Details</th><th>Status</th><th>Submitted</th>
+                    {statusFilter === 'pending' && <th></th>}
+                  </tr></thead>
+                  <tbody>
+                    {list.map(req => (
+                      <tr key={req.id}>
+                        <td style={{ fontWeight: 600 }}>{req.first_name} {req.last_name}</td>
+                        <td style={{ fontSize: 13, color: 'var(--text2)' }}>{req.email}</td>
+                        <td><span className={`badge ${req.role === 'student' ? 'badge-blue' : 'badge-amber'}`} style={{ fontSize: 11 }}>{req.role}</span></td>
+                        <td style={{ fontSize: 12, color: 'var(--text2)' }}>
+                          {req.role === 'student'
+                            ? <>{req.program_name || '—'} · Sem {req.semester} · {req.academic_year}</>
+                            : <>{req.school_name || '—'}{req.department ? ` · ${req.department}` : ''}</>}
+                        </td>
+                        <td>{statusBadge(req.status)}</td>
+                        <td className="text-muted" style={{ fontSize: 12 }}>
+                          {new Date(req.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                        </td>
+                        {statusFilter === 'pending' && (
+                          <td>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                              <button className="btn btn-sm btn-primary" disabled={actioning === req.id} onClick={() => setApproveModal(req)}>✓ Approve</button>
+                              <button className="btn btn-sm btn-danger"  disabled={actioning === req.id} onClick={() => setRejectModal(req)}>✗ Reject</button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+      </div>
+
+      {approveModal && <ApproveModal req={approveModal} onClose={() => setApproveModal(null)} onDone={() => { setApproveModal(null); load() }} toast={toast} setActioning={setActioning} />}
+      {rejectModal  && <RejectModal  req={rejectModal}  onClose={() => setRejectModal(null)}  onDone={() => { setRejectModal(null);  load() }} toast={toast} setActioning={setActioning} />}
+    </div>
+  )
+}
+
+function ApproveModal({ req, onClose, onDone, toast, setActioning }) {
+  const isStudent = req.role === 'student'
+  const [form, setForm]   = useState({ jlu_id: '', student_id: '', roll_no: '', faculty_id: '' })
+  const [loadingIds, setLoadingIds] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError]   = useState('')
+
+  useEffect(() => {
+    regRequestsApi.nextIds(req.role)
+      .then(r => setForm(f => ({ ...f, jlu_id: r.data.jlu_id || '', student_id: r.data.student_id || '', roll_no: r.data.roll_no || '', faculty_id: r.data.faculty_id || '' })))
+      .catch(() => {})
+      .finally(() => setLoadingIds(false))
+  }, [req.role])
+
+  const f = k => e => setForm(p => ({ ...p, [k]: e.target.value }))
+
+  async function submit(e) {
+    e.preventDefault()
+    if (!form.jlu_id.trim()) { setError('JLU ID is required.'); return }
+    if (isStudent && (!form.student_id.trim() || !form.roll_no.trim())) { setError('Student ID and Roll No are required.'); return }
+    if (!isStudent && !form.faculty_id.trim()) { setError('Faculty ID is required.'); return }
+    setError(''); setSaving(true); setActioning(req.id)
+    try {
+      await regRequestsApi.approve(req.id, {
+        jlu_id: form.jlu_id.trim(),
+        student_id: form.student_id.trim() || undefined,
+        roll_no:    form.roll_no.trim()    || undefined,
+        faculty_id: form.faculty_id.trim() || undefined,
+      })
+      toast.success(`✓ ${req.first_name} ${req.last_name} approved. JLU ID: ${form.jlu_id}`)
+      onDone()
+    } catch (err) {
+      setError(err.response?.data?.detail || err.response?.data?.message || 'Approval failed.')
+    } finally { setSaving(false); setActioning(null) }
+  }
+
+  return (
+    <Modal title={`Approve — ${req.first_name} ${req.last_name}`} onClose={onClose} width={480}>
+      {loadingIds ? <div className="loading" style={{ padding: 24 }}><div className="spinner" /></div> : (
+        <form onSubmit={submit}>
+          <div style={{ fontSize: 13.5, color: 'var(--text2)', marginBottom: 18, lineHeight: 1.6 }}>
+            Assign IDs to create the {req.role} account. Pre-filled values are next sequential suggestions — you may override.
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+            <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+              <label className="form-label">JLU ID *</label>
+              <input className="form-input" value={form.jlu_id} onChange={f('jlu_id')} placeholder={isStudent ? 'e.g. STU042' : 'e.g. FAC015'} required />
+            </div>
+            {isStudent && <>
+              <div className="form-group">
+                <label className="form-label">Student ID *</label>
+                <input className="form-input" value={form.student_id} onChange={f('student_id')} placeholder="e.g. S042" required />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Roll No *</label>
+                <input className="form-input" value={form.roll_no} onChange={f('roll_no')} placeholder="e.g. 24BTCSE042" required />
+              </div>
+            </>}
+            {!isStudent && (
+              <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+                <label className="form-label">Faculty ID *</label>
+                <input className="form-input" value={form.faculty_id} onChange={f('faculty_id')} placeholder="e.g. F015" required />
+              </div>
+            )}
+          </div>
+          {error && <div className="alert alert-error" style={{ marginBottom: 14, padding: '10px 14px', fontSize: 13 }}>{error}</div>}
+          <div style={{ background: 'var(--linen)', borderRadius: 8, padding: '10px 14px', fontSize: 12.5, color: 'var(--text2)', marginBottom: 16 }}>
+            <strong>Applicant:</strong> {req.email}
+            {req.role === 'student' && <> · Sem {req.semester} · {req.academic_year} · {req.program_name}</>}
+            {req.role === 'faculty' && <> · {req.school_name}{req.department ? ` · ${req.department}` : ''}</>}
+          </div>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+            <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? <><span className="spinner" style={{ width: 14, height: 14 }} /> Approving…</> : '✓ Approve & Create Account'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  )
+}
+
+function RejectModal({ req, onClose, onDone, toast, setActioning }) {
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError]   = useState('')
+
+  async function submit(e) {
+    e.preventDefault()
+    setSaving(true); setActioning(req.id)
+    try {
+      await regRequestsApi.reject(req.id, { reason: reason.trim() })
+      toast.success(`Request from ${req.first_name} ${req.last_name} rejected.`)
+      onDone()
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Rejection failed.')
+    } finally { setSaving(false); setActioning(null) }
+  }
+
+  return (
+    <Modal title={`Reject — ${req.first_name} ${req.last_name}`} onClose={onClose} width={440}>
+      <form onSubmit={submit}>
+        <div style={{ fontSize: 13.5, color: 'var(--text2)', marginBottom: 18, lineHeight: 1.6 }}>
+          The rejection is logged. Any faculty token issued for this applicant will be freed for reuse.
+        </div>
+        <div className="form-group">
+          <label className="form-label">Reason (optional)</label>
+          <textarea className="form-input" rows={3} value={reason} onChange={e => setReason(e.target.value)}
+            placeholder="e.g. Duplicate application, incomplete information…" style={{ resize: 'vertical' }} />
+        </div>
+        {error && <div className="alert alert-error" style={{ marginBottom: 14, padding: '10px 14px', fontSize: 13 }}>{error}</div>}
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-danger" disabled={saving}>
+            {saving ? <><span className="spinner" style={{ width: 14, height: 14 }} /> Rejecting…</> : '✗ Reject Request'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+// ══ FACULTY TOKENS ════════════════════════════════════════════
+function FacultyTokensPanel({ toast }) {
+  const [tokens, setTokens]     = useState([])
+  const [loading, setLoading]   = useState(true)
+  const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState(null)
+  const [copied, setCopied]     = useState(null)
+
+  function load() {
+    setLoading(true)
+    tokensApi.list()
+      .then(r => setTokens(r.data.results ?? r.data))
+      .catch(() => toast.error('Failed to load tokens.'))
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => { load() }, [])
+
+  async function handleCreate() {
+    setCreating(true)
+    try { await tokensApi.create(); toast.success('✓ New faculty token generated.'); load() }
+    catch (err) { toast.error(err.response?.data?.detail || 'Failed to create token.') }
+    finally { setCreating(false) }
+  }
+
+  async function handleDelete(id) {
+    if (!window.confirm('Delete this token?')) return
+    setDeleting(id)
+    try { await tokensApi.delete(id); toast.success('Token deleted.'); load() }
+    catch (err) { toast.error(err.response?.data?.detail || 'Cannot delete a used token.') }
+    finally { setDeleting(null) }
+  }
+
+  function copyToken(token) {
+    navigator.clipboard.writeText(token).then(() => { setCopied(token); setTimeout(() => setCopied(null), 2000) })
+  }
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, gap: 16, flexWrap: 'wrap' }}>
+        <div style={{ fontSize: 13.5, color: 'var(--text2)', maxWidth: 560, lineHeight: 1.65 }}>
+          Generate one-time tokens for faculty self-registration. Share privately — each token is consumed on use and freed if the application is rejected.
+        </div>
+        <button className="btn btn-primary" onClick={handleCreate} disabled={creating}>
+          {creating ? <><span className="spinner" style={{ width: 14, height: 14 }} /> Generating…</> : '+ Generate Token'}
+        </button>
+      </div>
+      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        {loading
+          ? <div className="loading" style={{ padding: 40 }}><div className="spinner" /></div>
+          : tokens.length === 0
+            ? <div className="empty-state"><div className="icon">⌨</div><p>No faculty tokens yet. Generate one above.</p></div>
+            : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Token</th><th>Status</th><th>Created</th><th>Used At</th><th></th></tr></thead>
+                  <tbody>
+                    {tokens.map(t => (
+                      <tr key={t.id}>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span className={`token-pill${t.is_used ? ' used' : ''}`} title={t.token}>{t.token}</span>
+                            {!t.is_used && (
+                              <button className="btn btn-ghost btn-sm" style={{ padding: '4px 10px', fontSize: 11 }}
+                                onClick={() => copyToken(t.token)}>
+                                {copied === t.token ? '✓ Copied' : '⎘ Copy'}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td>{t.is_used
+                          ? <span className="badge badge-gray"  style={{ fontSize: 11 }}>Used</span>
+                          : <span className="badge badge-green" style={{ fontSize: 11 }}>Available</span>}
+                        </td>
+                        <td style={{ fontSize: 12, color: 'var(--text2)' }}>
+                          {new Date(t.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                        </td>
+                        <td style={{ fontSize: 12, color: 'var(--text3)' }}>
+                          {t.used_at ? new Date(t.used_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                        </td>
+                        <td>
+                          {!t.is_used && (
+                            <button className="btn btn-danger btn-sm" disabled={deleting === t.id} onClick={() => handleDelete(t.id)}>
+                              {deleting === t.id ? '…' : 'Delete'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
       </div>
     </div>
   )

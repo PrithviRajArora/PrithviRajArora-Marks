@@ -174,3 +174,31 @@ export const examStats = {
   refresh:        params => api.post('/exam-stats/refresh/', null,  { params }),
   programSummary: params => api.get('/exam-stats/program_summary/',  { params }),
 }
+
+// ── Public Registration (no auth required) ────────────────
+export const registration = {
+  getPrograms:     ()     => fetch('/api/auth/register/programs/').then(r => r.json()).then(d => ({ data: d })),
+  getSchools:      ()     => fetch('/api/auth/register/schools/').then(r => r.json()).then(d => ({ data: d })),
+  registerStudent: data   => fetch('/api/auth/register/student/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).then(async r => { const d = await r.json(); if (!r.ok) { const err = new Error(); err.response = { data: d, status: r.status }; throw err; } return { data: d }; }),
+  registerFaculty: data   => fetch('/api/auth/register/faculty/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).then(async r => { const d = await r.json(); if (!r.ok) { const err = new Error(); err.response = { data: d, status: r.status }; throw err; } return { data: d }; }),
+}
+
+// ── Registration Requests (admin) ─────────────────────────
+export const registrationRequests = {
+  list:    params      => api.get('/registration-requests/',                    { params }),
+  nextIds: role        => api.get(`/registration-requests/next_ids/?role=${role}`),
+  approve: (id, data)  => api.post(`/registration-requests/${id}/approve/`, data),
+  reject:  (id, data)  => api.post(`/registration-requests/${id}/reject/`,  data),
+}
+
+// ── Faculty Tokens (admin) ────────────────────────────────
+export const facultyTokens = {
+  list:   ()   => api.get('/faculty-tokens/'),
+  create: ()   => api.post('/faculty-tokens/', {}),
+  delete: id   => api.delete(`/faculty-tokens/${id}/`),
+}
+
+// ── Unlock Logs ───────────────────────────────────────────────
+export const unlockLogs = {
+  list: params => api.get('/unlock-logs/', { params }),
+}
